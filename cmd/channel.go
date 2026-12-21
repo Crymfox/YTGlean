@@ -39,6 +39,12 @@ var channelAddCmd = &cobra.Command{
 			name = resolvedName
 		}
 		if name == "" {
+			// Adopting an ad-hoc channel row: keep its stored name if we have one
+			if existing, err := store.GetChannelByID(ctx, channelID); err == nil && existing != nil && existing.Name != "" {
+				name = existing.Name
+			}
+		}
+		if name == "" {
 			name = channelID
 		}
 
@@ -123,7 +129,11 @@ var channelListCmd = &cobra.Command{
 			if ch.LastChecked != nil {
 				lastChecked = ch.LastChecked.Format("2006-01-02 15:04")
 			}
-			fmt.Printf("%-24s  %-30s  checked: %s\n", ch.ChannelID, ch.Name, lastChecked)
+			status := "tracked"
+			if !ch.Tracked {
+				status = "untracked"
+			}
+			fmt.Printf("%-24s  %-30s  %-10s  checked: %s\n", ch.ChannelID, ch.Name, status, lastChecked)
 		}
 		return nil
 	},

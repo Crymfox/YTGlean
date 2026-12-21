@@ -80,8 +80,9 @@ func buildWatcherWithFetcher(ctx context.Context, store *db.Store, f *fetcher.Fe
 		Interval:           opts.interval,
 		SummarizeThreshold: opts.threshold,
 		Fetch: func(ctx context.Context) (fetcher.Result, error) {
-			// Re-list channels each cycle so newly added ones are picked up
-			channels, err := store.ListChannels(ctx)
+			// Re-list tracked channels each cycle so newly added ones are
+			// picked up (untracked channels from ad-hoc fetches are skipped)
+			channels, err := store.ListTrackedChannels(ctx)
 			if err != nil {
 				return fetcher.Result{}, err
 			}

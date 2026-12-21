@@ -40,7 +40,7 @@ var fetchCmd = &cobra.Command{
 			sinceTime = time.Time{}
 		}
 
-		channels, err := store.ListChannels(ctx)
+		channels, err := store.ListTrackedChannels(ctx)
 		if err != nil {
 			return err
 		}

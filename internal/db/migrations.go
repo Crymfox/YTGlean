@@ -102,6 +102,11 @@ var migrations = []string{
 	);
 
 	CREATE INDEX IF NOT EXISTS idx_fetch_jobs_state ON fetch_jobs(state, next_retry_at);`,
+
+	// Migration 005: Untracked channels.
+	// Channels discovered via ad-hoc single-video fetches are stored with
+	// tracked=0 so their videos are searchable but never polled by fetch/watch.
+	`ALTER TABLE channels ADD COLUMN tracked INTEGER NOT NULL DEFAULT 1;`,
 }
 
 func (s *Store) migrate() error {

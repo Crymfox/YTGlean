@@ -14,6 +14,7 @@ import (
 	"github.com/CrymfoxLabs/YTGlean/internal/feed"
 	"github.com/CrymfoxLabs/YTGlean/internal/ratelimit"
 	"github.com/CrymfoxLabs/YTGlean/internal/transcript"
+	"github.com/CrymfoxLabs/YTGlean/internal/video"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -43,6 +44,10 @@ type Fetcher struct {
 
 	// fetchFeed is injectable for tests; defaults to feed.FetchAllVideos.
 	fetchFeed func(ctx context.Context, channelID string) ([]feed.Entry, error)
+
+	// resolveMeta resolves a single video's metadata; injectable for tests.
+	// Defaults to video.ResolveMetadata (used by FetchOne).
+	resolveMeta func(ctx context.Context, videoID string) (*video.Metadata, error)
 }
 
 // New creates a Fetcher and wires the provider's rate-limit backoff callback.
@@ -65,12 +70,13 @@ func New(store *db.Store, provider transcript.Provider, limiter *ratelimit.Limit
 	}
 
 	return &Fetcher{
-		store:     store,
-		provider:  provider,
-		limiter:   limiter,
-		feedCache: feed.NewCache(cfg.FeedCacheTTL),
-		cfg:       cfg,
-		fetchFeed: feed.FetchAllVideos,
+		store:       store,
+		provider:    provider,
+		limiter:     limiter,
+		feedCache:   feed.NewCache(cfg.FeedCacheTTL),
+		cfg:         cfg,
+		fetchFeed:   feed.FetchAllVideos,
+		resolveMeta: video.ResolveMetadata,
 	}
 }
 

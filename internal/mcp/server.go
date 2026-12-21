@@ -58,7 +58,7 @@ func NewServer(store *db.Store, f *fetcher.Fetcher, languages []string, version 
 
 	s.AddTool(
 		mcplib.NewTool("list_channels",
-			mcplib.WithDescription("List all tracked YouTube channels"),
+			mcplib.WithDescription("List all recorded YouTube channels with their tracked status (untracked channels come from ad-hoc video fetches and are never polled)"),
 		),
 		listChannelsHandler(store),
 	)
@@ -103,6 +103,16 @@ func NewServer(store *db.Store, f *fetcher.Fetcher, languages []string, version 
 			mcplib.WithBoolean("dry_run", mcplib.Description("Preview what would be fetched without fetching")),
 		),
 		fetchNewHandler(store, f),
+	)
+
+	s.AddTool(
+		mcplib.NewTool("transcribe_video",
+			mcplib.WithDescription("Fetch and store the transcript of a single YouTube video by URL or video ID, even from channels that are not tracked. The video's channel is recorded untracked (never polled by fetch_new). If the channel is not tracked yet, the response includes a suggestion to add it via add_channel."),
+			mcplib.WithString("url", mcplib.Required(), mcplib.Description("YouTube video URL (watch, youtu.be, shorts, live, embed) or 11-character video ID")),
+			mcplib.WithNumber("max_chars", mcplib.Description("Maximum transcript characters to return (default 8000, 0 = full)")),
+			mcplib.WithBoolean("summarize", mcplib.Description("Also generate an LLM summary of the transcript (requires summarizer API key)")),
+		),
+		transcribeVideoHandler(store, f, summarizerCfg),
 	)
 
 	s.AddTool(
@@ -152,7 +162,7 @@ func NewServer(store *db.Store, f *fetcher.Fetcher, languages []string, version 
 
 	s.AddTool(
 		mcplib.NewTool("add_channel",
-			mcplib.WithDescription("Add a YouTube channel to track. Accepts a handle (@name), URL, or channel ID. The channel name is auto-resolved from YouTube."),
+			mcplib.WithDescription("Add a YouTube channel to the tracked list. Accepts a handle (@name), URL, or channel ID. The channel name is auto-resolved from YouTube. If the channel was already recorded via ad-hoc video fetches, it is adopted and marked as tracked."),
 			mcplib.WithString("input", mcplib.Required(), mcplib.Description("YouTube handle (@Fireship), URL, or channel ID")),
 			mcplib.WithString("name", mcplib.Description("Optional display name override")),
 		),
@@ -356,7 +366,7 @@ func fetchNewHandler(store *db.Store, f *fetcher.Fetcher) server.ToolHandlerFunc
 			return errorResult(err), nil
 		}
 
-		channels, err := store.ListChannels(ctx)
+		channels, err := store.ListTrackedChannels(ctx)
 		if err != nil {
 			return errorResult(err), nil
 		}
@@ -399,6 +409,70 @@ func fetchNewHandler(store *db.Store, f *fetcher.Fetcher) server.ToolHandlerFunc
 		return mcplib.NewToolResultText(fmt.Sprintf(
 			"Discovered %d new video(s): %d transcripts fetched, %d without transcripts, %d failed (will retry), %d dead",
 			res.Discovered, res.Succeeded, res.NoTranscript, res.Failed, res.Dead)), nil
+	}
+}
+
+func transcribeVideoHandler(store *db.Store, f *fetcher.Fetcher, summarizerCfg *config.SummarizerConfig) server.ToolHandlerFunc {
+	return func(ctx context.Context, req mcplib.CallToolRequest) (*mcplib.CallToolResult, error) {
+		input := req.GetString("url", "")
+		maxChars := req.GetInt("max_chars", 8000)
+		doSummarize := req.GetBool("summarize", false)
+
+		res, err := f.FetchOne(ctx, input)
+		if err != nil {
+			return errorResult(err), nil
+		}
+
+		var summary string
+		if doSummarize {
+			if summarizerCfg == nil || summarizerCfg.APIKey == "" {
+				summary = "(summarize was requested but no summarizer API key is configured; summarize the transcript below yourself)"
+			} else if res.Transcript != nil {
+				dres, derr := digest.Generate(ctx, store, *summarizerCfg, digest.Options{
+					VideoID:  res.VideoID,
+					Language: res.Transcript.Language,
+					Force:    true,
+				})
+				if derr != nil {
+					return errorResult(fmt.Errorf("summarization failed: %w", derr)), nil
+				}
+				summary = dres.Summary.Summary
+			}
+		}
+
+		tracked := "not tracked"
+		if res.ChannelTracked {
+			tracked = "tracked"
+		}
+
+		var b strings.Builder
+		fmt.Fprintf(&b, "Video:    %s (%s)\n", res.Title, res.VideoID)
+		fmt.Fprintf(&b, "Channel:  %s (%s) — %s\n", res.ChannelName, res.ChannelID, tracked)
+		if res.AlreadyStored {
+			b.WriteString("Stored:   already in database\n")
+		} else {
+			b.WriteString("Stored:   yes (searchable via search_transcripts)\n")
+		}
+
+		if summary != "" {
+			fmt.Fprintf(&b, "\nSummary:\n%s\n", summary)
+		}
+
+		if res.Transcript != nil {
+			text := res.Transcript.FullText
+			if maxChars > 0 && len(text) > maxChars {
+				text = truncateToWordBoundary(text, maxChars) +
+					fmt.Sprintf("\n\n[Truncated at %d chars. Total: %d chars. Use get_transcript with max_chars for more.]", maxChars, len(res.Transcript.FullText))
+			}
+			fmt.Fprintf(&b, "\nTranscript (%s, %d chars):\n%s\n", res.Transcript.Language, len(res.Transcript.FullText), text)
+		}
+
+		if !res.ChannelTracked && res.ChannelID != "" {
+			fmt.Fprintf(&b, "\n---\nSuggestion: this video is from %q which is not in the user's tracked channels.\n"+
+				"Ask the user if they want to follow it; if yes, call add_channel with input %q.\n", res.ChannelName, res.ChannelID)
+		}
+
+		return mcplib.NewToolResultText(b.String()), nil
 	}
 }
 
@@ -638,6 +712,12 @@ func addChannelHandler(store *db.Store) server.ToolHandlerFunc {
 
 		if name == "" {
 			name = resolvedName
+		}
+		if name == "" {
+			// Adopting an ad-hoc channel row: keep its stored name if we have one
+			if existing, err := store.GetChannelByID(ctx, channelID); err == nil && existing != nil && existing.Name != "" {
+				name = existing.Name
+			}
 		}
 		if name == "" {
 			name = channelID

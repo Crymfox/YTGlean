@@ -5,6 +5,7 @@ Glean transcripts from YouTube channels, store them in SQLite, summarize via LLM
 ## Features
 
 - Track YouTube channels and automatically fetch new video transcripts
+- Transcribe any single video by URL (`ytglean video`), even from untracked channels, with a suggestion to start tracking its channel
 - Dual transcript providers: InnerTube API (fast, pure Go) with yt-dlp fallback
 - Automatic channel ID and name resolution from handles/URLs
 - Language fallback: tries all configured transcript languages before failing
@@ -209,7 +210,7 @@ mcp:
 ytglean channel add <url-or-id>              # Name auto-extracted from YouTube
 ytglean channel add @Fireship --name "Fire"  # Override display name
 ytglean channel remove <url-or-id-or-name>   # Remove by URL, ID, or name
-ytglean channel list [--json]
+ytglean channel list [--json]                # Shows tracked/untracked status
 ```
 
 Channel inputs accept:
@@ -229,6 +230,22 @@ ytglean fetch --dry-run                    # Preview without fetching
 ```
 
 Fetches are backed by a durable job queue: transient failures are retried with exponential backoff on subsequent runs, and jobs that keep failing are dead-lettered. Videos with no transcript available are remembered so they aren't re-attempted every run.
+
+### Transcribe a Single Video
+
+```bash
+ytglean video <url-or-id>                  # Any YouTube video, even from untracked channels
+ytglean video https://youtu.be/<id> --max-chars 2000
+ytglean video <url> --summarize            # Also generate an LLM summary (needs API key)
+ytglean video <url> --json                 # Machine-readable output
+```
+
+Accepts watch URLs, `youtu.be` links, shorts/live/embed URLs, or a bare video ID. The transcript is stored and searchable; the video's channel is recorded as **untracked** (never polled by `fetch`/`watch`), and the output suggests adding it if you like the content:
+
+- CLI: `ytglean channel add <UC...>`
+- MCP: the `transcribe_video` response tells the agent to ask you and call `add_channel`
+
+Adding a channel that was recorded this way adopts it (flips it to tracked) without losing stored transcripts.
 
 ### Fetch Queue
 
@@ -305,6 +322,7 @@ MCP tools available:
 | `get_recent_videos` | List recent videos from tracked channels |
 | `list_videos` | Browse all stored videos with transcript status |
 | `fetch_new` | Fetch new transcripts from YouTube (durable queue, rate-limited, retries, dry-run preview) |
+| `transcribe_video` | Fetch and store a single video's transcript by URL or ID (any channel); suggests `add_channel` for untracked channels |
 | `list_digests` | List stored summaries with metadata |
 | `get_digest` | Read a specific digest's full text |
 | `summarize` | Summarize via LLM (requires API key) or guide agent to self-summarize |
