@@ -48,18 +48,12 @@ yay -S ytglean-bin
 paru -S ytglean-bin
 ```
 
-### Go
+### From source (Go required)
 
 ```bash
-go install github.com/CrymfoxLabs/YTGlean@latest
-```
-
-### Build from source
-
-```bash
-git clone https://github.com/CrymfoxLabs/YTGlean.git
+git clone https://github.com/Crymfox/YTGlean.git
 cd YTGlean
-go build -o ytglean .
+go build -o ytglean .   # or: go install . to put it on your PATH
 ```
 
 ## Use with AI Agents
